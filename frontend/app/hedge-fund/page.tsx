@@ -139,7 +139,8 @@ export default function HedgeFundPage() {
 
   // ── Paper trading state ─────────────────────────────────────────────────────
   const [paperPortfolio, setPaperPortfolio] = useState<PaperPortfolio | null>(null);
-  const [ptTickers, setPtTickers] = useState('AAPL,MSFT,NVDA');
+  const [ptTickers, setPtTickers] = useState('GOOG,AMZN,META');
+  const [debouncedPtTickers, setDebouncedPtTickers] = useState('GOOG,AMZN,META');
   const [ptCash, setPtCash] = useState(100000);
   const [ptLoading, setPtLoading] = useState(false);
   const [ptError, setPtError] = useState('');
@@ -161,6 +162,7 @@ export default function HedgeFundPage() {
   const [notifLoading, setNotifLoading] = useState(false);
   const [notifMsg, setNotifMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [digestSending, setDigestSending] = useState(false);
+  const [iotData, setIotData] = useState<any>(null);
 
   const fetchNotifStatus = async () => {
     try {
@@ -235,6 +237,14 @@ export default function HedgeFundPage() {
     ]);
   };
 
+  // ── Debounce ptTickers so charts don't remount on every keystroke ────────────
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedPtTickers(ptTickers);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [ptTickers]);
+
   // ── Bootstrap ───────────────────────────────────────────────────────────────
   useEffect(() => {
     checkBackend();
@@ -243,6 +253,19 @@ export default function HedgeFundPage() {
     fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/forex/usd-inr`)
       .then(r => r.json()).then(d => { if (d.rate) setUsdToInr(d.rate); }).catch(() => {});
     addLog("System Initialized. Await Signal.");
+  }, []);
+
+  useEffect(() => {
+    const fetchIot = async () => {
+      try {
+        const base = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+        const r = await fetch(`${base}/api/iot/status`);
+        if (r.ok) setIotData(await r.json());
+      } catch {}
+    };
+    fetchIot();
+    const interval = setInterval(fetchIot, 5000);
+    return () => clearInterval(interval);
   }, []);
 
 
@@ -399,6 +422,7 @@ export default function HedgeFundPage() {
     ptLoadingRef.current = true;
     setPtLoading(true);
     setPtError('');
+    addLog(`Initiating paper trading cycle for: ${ptTickers}...`);
     try {
       const res = await fetch('/api/hedge-fund/paper-portfolio', {
         method: 'POST',
@@ -419,8 +443,10 @@ export default function HedgeFundPage() {
       } else if (activePaperTicker) {
         fetchHistoryForPaperChart(activePaperTicker); // Refetch chart with new markers
       }
+      addLog(`Cycle complete. Executed ${data.portfolio?.trades?.length || 0} total trades.`);
     } catch (e: any) {
       setPtError(e.message);
+      addLog(`Error during cycle: ${e.message}`);
     } finally {
       ptLoadingRef.current = false;
       setPtLoading(false);
@@ -430,6 +456,7 @@ export default function HedgeFundPage() {
   const resetPaperPortfolio = async () => {
     setPtLoading(true);
     setPtError('');
+    addLog(`Resetting paper portfolio to $${ptCash}...`);
     try {
       const res = await fetch('/api/hedge-fund/paper-portfolio', {
         method: 'POST',
@@ -443,8 +470,10 @@ export default function HedgeFundPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Reset failed');
       setPaperPortfolio(data.portfolio);
+      addLog(`Portfolio reset successful.`);
     } catch (e: any) {
       setPtError(e.message);
+      addLog(`Reset error: ${e.message}`);
     } finally {
       setPtLoading(false);
     }
@@ -477,8 +506,8 @@ export default function HedgeFundPage() {
       <div className="relative z-10 max-w-7xl mx-auto px-6 pt-28 pb-20">
 
         {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-10">
-          <div>
+        <div className="flex flex-col md:flex-row md:items-start justify-between gap-6 mb-10">
+          <div className="flex-1">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-white/10 bg-white/5 text-[10px] mb-3">
               <span className="w-1.5 h-1.5 rounded-full bg-purple-400 animate-pulse" />
               <ShinyText text="AI HEDGE FUND ENGINE" speed={3} color="#a78bfa" shineColor="#fff" className="text-[10px] tracking-wide font-medium" />
@@ -492,6 +521,52 @@ export default function HedgeFundPage() {
               6 core analysts · 12 investor personas · real-time signals · backtesting · paper trading
             </p>
           </div>
+
+          {/* NEW: IoT Physical Intelligence Radar */}
+          <div className="flex-shrink-0">
+            <SpotlightCard className="glass-panel rounded-2xl p-4 border border-purple-500/20 bg-purple-500/5 min-w-[280px]" spotlightColor="rgba(168,85,247,0.1)">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-[10px] font-bold text-purple-300 uppercase tracking-widest flex items-center gap-2">
+                  <iconify-icon icon="solar:radar-bold" className="animate-pulse" />
+                  Live Physical Intel
+                </h3>
+                <StatusChip online={iotData?.status === 'PortAI Live'} />
+              </div>
+              
+              <div className="grid grid-cols-2 gap-4 items-end">
+                <div>
+                  <div className="text-3xl font-mono text-white font-bold leading-none">
+                    {iotData?.footfall || 0}
+                  </div>
+                  <div className="text-[9px] text-white/40 uppercase mt-1">Footfall</div>
+                </div>
+                <div>
+                  <div className="text-2xl font-mono text-purple-400 font-bold leading-none">
+                    {((iotData?.weight || 5000) / 1000).toFixed(2)}
+                  </div>
+                  <div className="text-[9px] text-white/40 uppercase mt-1">Stock (kg)</div>
+                </div>
+              </div>
+
+              <div className="mt-4 flex items-center justify-between">
+                <div className={`text-xs font-bold uppercase ${iotData?.nifty_change > 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                  SIGNAL: {iotData?.signal || 'WAITING'}
+                </div>
+                <div className="text-[9px] text-white/40 font-mono italic">Physical Alpha</div>
+              </div>
+
+              <div className="mt-4 pt-3 border-t border-white/5 flex items-center justify-between">
+                <div className="flex flex-col">
+                  <span className="text-[8px] text-white/30 uppercase font-bold">Nifty Live</span>
+                  <span className="text-[10px] text-white font-mono">₹{iotData?.nifty_price?.toLocaleString()}</span>
+                </div>
+                <div className={`text-[10px] font-mono ${iotData?.nifty_change >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                  {iotData?.nifty_change >= 0 ? '+' : ''}{iotData?.nifty_change?.toFixed(2)}%
+                </div>
+              </div>
+            </SpotlightCard>
+          </div>
+
           <div className="flex flex-col items-end gap-2">
             <StatusChip online={backendOnline} />
             {!backendOnline && (
@@ -875,7 +950,7 @@ export default function HedgeFundPage() {
                         <iconify-icon icon="solar:globus-bold-duotone" className="text-emerald-400" />
                         INSTITUTIONAL BACKTEST REPORT
                       </h3>
-                      <p className="text-[10px] text-white/30 uppercase tracking-[0.2em] font-medium mt-1">Simulation ID: {Math.random().toString(36).substr(2, 9).toUpperCase()}</p>
+                      <p className="text-[10px] text-white/30 uppercase tracking-[0.2em] font-medium mt-1">Simulation ID: SIM-BT-{btStartDate.replace(/-/g, '')}</p>
                     </div>
                     <div className="flex gap-1 bg-black/40 p-1 rounded-xl border border-white/10">
                       {[
@@ -1053,9 +1128,9 @@ export default function HedgeFundPage() {
             </div>
 
             <div className="lg:col-span-2 space-y-5">
-              {/* Candlestick Market Grid — driven by ptTickers */}
+              {/* Candlestick Market Grid — driven by debounced ptTickers */}
               {(() => {
-                const tickers = ptTickers.split(',').map(t => t.trim().toUpperCase()).filter(Boolean);
+                const tickers = debouncedPtTickers.split(',').map(t => t.trim().toUpperCase()).filter(Boolean);
                 return tickers.length > 0 ? (
                   <div className={`grid gap-4 mb-6 ${tickers.length === 1 ? 'grid-cols-1' : tickers.length <= 2 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1 md:grid-cols-2'}`}>
                     {tickers.map(ticker => (

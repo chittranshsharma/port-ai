@@ -125,9 +125,13 @@ export default function AdvancedChart({ data, volumeData, markers, height = 500,
   const [livePulse, setLivePulse] = useState(false);
   const candleSeriesRef = useRef<any>(null);
   const volSeriesRef = useRef<any>(null);
+  const disposedRef = useRef(false);
 
   useEffect(() => {
     if (!chartContainerRef.current || !data.length) return;
+
+    // Reset disposed flag for this mount cycle
+    disposedRef.current = false;
 
     const chart = createChart(chartContainerRef.current, {
       layout: {
@@ -201,13 +205,20 @@ export default function AdvancedChart({ data, volumeData, markers, height = 500,
 
     // ── Legend Logic ───────────────────────────────────────────────────────
     chart.subscribeCrosshairMove(param => {
+      if (disposedRef.current) return;
       const candle = param.seriesData.get(candlestickSeries) as any;
       const vol = param.seriesData.get(volumeSeries) as any;
       const mHist = param.seriesData.get(macdHistSeries) as any;
       const rsi = param.seriesData.get(rsiSeries) as any;
 
       if (!candle) {
-        setLegendData({ close: sortedData[sortedData.length-1].close, color: 'text-emerald-400' });
+        // Fall back to last known data
+        const lastData = sortedData[sortedData.length - 1];
+        setLegendData((prev: any) => ({
+           ...prev, 
+           open: lastData.open, high: lastData.high, low: lastData.low, close: lastData.close,
+           color: lastData.close >= lastData.open ? 'text-emerald-400' : 'text-red-400' 
+        }));
         return;
       }
       setLegendData({
@@ -216,14 +227,37 @@ export default function AdvancedChart({ data, volumeData, markers, height = 500,
       });
     });
 
-    const handleResize = () => chart.applyOptions({ width: chartContainerRef.current!.clientWidth });
-    window.addEventListener('resize', handleResize);
+    const resizeObserver = new ResizeObserver(entries => {
+      if (disposedRef.current || entries.length === 0 || !chartContainerRef.current) return;
+      try {
+        const { width, height: containerHeight } = entries[0].contentRect;
+        if (width > 0) chart.applyOptions({ width, height: height || containerHeight });
+      } catch { /* chart already disposed */ }
+    });
+
+    resizeObserver.observe(chartContainerRef.current);
     chart.timeScale().fitContent();
+
+    // Set initial legend data
+    if (sortedData.length > 0) {
+      const last = sortedData[sortedData.length - 1];
+      const lastVol = volumeData?.length ? volumeData[volumeData.length - 1].value : 0;
+      const lastRsi = rsiData.length ? rsiData[rsiData.length - 1].value : null;
+      const lastMacd = macd.histogram.length ? macd.histogram[macd.histogram.length - 1].value : null;
+      
+      setLegendData({
+        open: last.open, high: last.high, low: last.low, close: last.close,
+        volume: lastVol, rsi: lastRsi, macd: lastMacd,
+        color: last.close >= last.open ? 'text-emerald-400' : 'text-red-400'
+      });
+    }
+
     return () => {
-      window.removeEventListener('resize', handleResize);
-      chart.remove();
+      disposedRef.current = true;
+      resizeObserver.disconnect();
       candleSeriesRef.current = null;
       volSeriesRef.current = null;
+      try { chart.remove(); } catch { /* already disposed */ }
     };
   }, [data, volumeData, markers, height]);
 
@@ -231,49 +265,67 @@ export default function AdvancedChart({ data, volumeData, markers, height = 500,
   useEffect(() => {
     if (!live || !ticker) return;
 
+    const abortController = new AbortController();
+
     const fetchLive = async () => {
+      if (disposedRef.current) return;
       try {
-        const r = await fetch(`${API}/api/price/${ticker}`);
+        const r = await fetch(`${API}/api/price/${ticker}`, {
+          signal: abortController.signal,
+        });
         const d = await r.json();
-        if (d.error || !d.price) return;
+        if (disposedRef.current || d.error || !d.price) return;
 
         setLivePulse(true);
-        setTimeout(() => setLivePulse(false), 500);
+        setTimeout(() => {
+          if (!disposedRef.current) setLivePulse(false);
+        }, 500);
 
         if (candleSeriesRef.current) {
-          const today = new Date();
-          today.setHours(0, 0, 0, 0);
-          const ts = Math.floor(today.getTime() / 1000) as any;
-          candleSeriesRef.current.update({
-            time: ts,
-            open: d.open,
-            high: d.high,
-            low: d.low,
-            close: d.price,
-          });
+          try {
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const ts = Math.floor(today.getTime() / 1000) as any;
+            candleSeriesRef.current.update({
+              time: ts,
+              open: d.open,
+              high: d.high,
+              low: d.low,
+              close: d.price,
+            });
+          } catch { /* chart disposed */ }
         }
         if (volSeriesRef.current) {
-          const today = new Date();
-          today.setHours(0, 0, 0, 0);
-          const ts = Math.floor(today.getTime() / 1000) as any;
-          volSeriesRef.current.update({
-            time: ts,
-            value: d.volume,
-            color: d.price >= d.open ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)',
-          });
+          try {
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const ts = Math.floor(today.getTime() / 1000) as any;
+            volSeriesRef.current.update({
+              time: ts,
+              value: d.volume,
+              color: d.price >= d.open ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)',
+            });
+          } catch { /* chart disposed */ }
         }
-        setLegendData((prev: any) => ({
-          ...prev,
-          open: d.open, high: d.high, low: d.low, close: d.price,
-          volume: d.volume,
-          color: d.price >= d.open ? 'text-emerald-400' : 'text-red-400',
-        }));
-      } catch {}
+        if (!disposedRef.current) {
+          setLegendData((prev: any) => ({
+            ...prev,
+            open: d.open, high: d.high, low: d.low, close: d.price,
+            volume: d.volume,
+            color: d.price >= d.open ? 'text-emerald-400' : 'text-red-400',
+          }));
+        }
+      } catch (e: any) {
+        if (e?.name === 'AbortError') return;
+      }
     };
 
     fetchLive();
     const id = setInterval(fetchLive, pollIntervalMs);
-    return () => clearInterval(id);
+    return () => {
+      abortController.abort();
+      clearInterval(id);
+    };
   }, [live, ticker, pollIntervalMs]);
 
   return (
@@ -312,4 +364,3 @@ export default function AdvancedChart({ data, volumeData, markers, height = 500,
     </div>
   );
 }
-

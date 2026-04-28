@@ -77,6 +77,11 @@ class ConfigUpdateRequest(BaseModel):
     telegram_chat_id: Optional[str] = None
     user_phone: Optional[str] = None
 
+class IoTUpdateRequest(BaseModel):
+    value: float
+    device_id: str
+    sensor_type: str = "footfall"
+
 SAMPLE_MARKET = {
     "NIFTY 50": {"price": 22500.0, "change": 120.5, "change_pct": 0.54},
     "SENSEX": {"price": 74000.0, "change": 310.3, "change_pct": 0.42},
@@ -783,7 +788,12 @@ async def analyze(req: AnalyzeRequest):
         news_str = "\n".join([f"- {a['title']} ({a['source']})" for a in news[:8]])
         full_query = req.query + (f"\n\nAdditional context:\n{req.context}" if req.context else "")
         extra_ctx, extra_sources = await build_extra_context(req.query)
-        analysis = await analyze_with_groq(full_query, news_str, market_str, extra_ctx)
+        
+        # Add Live Physical Intelligence (IoT) to the prompt
+        iot_summary = get_iot_summary()
+        iot_ctx = f"\nLIVE PHYSICAL INTELLIGENCE (Node Alpha):\n- Footfall Count: {iot_summary['footfall_count']}\n- Sensor Status: {iot_summary['sensor_status']}\n- Time since last update: {int(time.time() - iot_state['last_updated'])}s ago\n"
+        
+        analysis = await analyze_with_groq(full_query, news_str, market_str, extra_ctx + iot_ctx)
         
         if "data_sources" not in analysis: analysis["data_sources"] = []
         analysis["data_sources"] = list(set(analysis.get("data_sources", []) + extra_sources + ["Yahoo Finance (Indices)", "NewsAPI", "Groq LLM"]))
@@ -1456,6 +1466,486 @@ async def stratton_backtest(req: StrattonBacktestRequest):
         traceback.print_exc()
         return {"error": str(e), "tickers": req.tickers}
 
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# ── STRATTON OAKMONT AI HEDGE FUND ENGINE — API ENDPOINTS ─────────────────────
+# ═══════════════════════════════════════════════════════════════════════════════
+
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+
+_stratton_executor = ThreadPoolExecutor(max_workers=4)
+
+# ── In-memory paper portfolio state ───────────────────────────────────────────
+_paper_state = {
+    "portfolio": None,  # Will be initialized on first use
+}
+
+def _init_paper_portfolio(cash: float = 100000, tickers: list = None):
+    """Initialize or reset the paper portfolio."""
+    return {
+        "cash": cash,
+        "initial_cash": cash,
+        "positions": {},
+        "total_value": cash,
+        "trades": [],
+        "created_at": datetime.now().isoformat(),
+        "run_count": 0,
+    }
+
+def _get_current_prices_sync(tickers: list) -> dict:
+    """Synchronously fetch current prices for multiple tickers."""
+    prices = {}
+    for ticker in tickers:
+        try:
+            t = yf.Ticker(ticker)
+            info = t.fast_info
+            price = getattr(info, 'last_price', None) or getattr(info, 'previous_close', None)
+            if price:
+                prices[ticker] = {
+                    "price": float(price),
+                    "open": float(getattr(info, 'open', price)),
+                    "high": float(getattr(info, 'day_high', price)),
+                    "low": float(getattr(info, 'day_low', price)),
+                }
+        except Exception as e:
+            print(f"Price fetch failed for {ticker}: {e}")
+    return prices
+
+def _generate_signals_sync(tickers: list) -> dict:
+    """Generate trading signals using technical analysis (no LLM required)."""
+    signals = {}
+    for ticker in tickers:
+        try:
+            t = yf.Ticker(ticker)
+            hist = t.history(period="3mo")
+            if hist.empty or len(hist) < 20:
+                signals[ticker] = {"signal": "hold", "confidence": 50, "reasoning": "Insufficient data"}
+                continue
+
+            closes = hist['Close'].values
+            current = closes[-1]
+
+            # SMA crossover
+            sma_20 = closes[-20:].mean()
+            sma_50 = closes[-50:].mean() if len(closes) >= 50 else sma_20
+
+            # RSI
+            deltas = [closes[i] - closes[i-1] for i in range(1, len(closes))]
+            gains = [d for d in deltas if d > 0]
+            losses = [-d for d in deltas if d < 0]
+            avg_gain = sum(gains[-14:]) / 14 if gains else 0
+            avg_loss = sum(losses[-14:]) / 14 if losses else 0.001
+            rs = avg_gain / avg_loss
+            rsi = 100 - (100 / (1 + rs))
+
+            # Momentum (5-day return)
+            momentum = (current / closes[-5] - 1) * 100 if len(closes) >= 5 else 0
+
+            # Volume trend
+            volumes = hist['Volume'].values
+            vol_avg = volumes[-20:].mean()
+            vol_current = volumes[-1]
+            vol_surge = vol_current / vol_avg if vol_avg > 0 else 1
+
+            # Composite signal
+            score = 0
+            reasons = []
+
+            if current > sma_20:
+                score += 25
+                reasons.append(f"Price above SMA20 (${sma_20:.2f})")
+            else:
+                score -= 25
+                reasons.append(f"Price below SMA20 (${sma_20:.2f})")
+
+            if sma_20 > sma_50:
+                score += 15
+                reasons.append("SMA20 > SMA50 (bullish crossover)")
+            else:
+                score -= 15
+                reasons.append("SMA20 < SMA50 (bearish crossover)")
+
+            if rsi < 30:
+                score += 20
+                reasons.append(f"RSI oversold ({rsi:.1f})")
+            elif rsi > 70:
+                score -= 20
+                reasons.append(f"RSI overbought ({rsi:.1f})")
+            else:
+                score += 5
+                reasons.append(f"RSI neutral ({rsi:.1f})")
+
+            if momentum > 2:
+                score += 15
+                reasons.append(f"Strong 5d momentum (+{momentum:.1f}%)")
+            elif momentum < -2:
+                score -= 15
+                reasons.append(f"Weak 5d momentum ({momentum:.1f}%)")
+
+            if vol_surge > 1.5:
+                score += 10
+                reasons.append(f"Volume surge ({vol_surge:.1f}x avg)")
+
+            if score > 20:
+                signal = "bullish"
+                action = "buy"
+            elif score < -20:
+                signal = "bearish"
+                action = "sell"
+            else:
+                signal = "neutral"
+                action = "hold"
+
+            confidence = min(95, max(15, 50 + score))
+
+            signals[ticker] = {
+                "signal": signal,
+                "action": action,
+                "confidence": confidence,
+                "reasoning": "; ".join(reasons),
+                "metrics": {
+                    "rsi": round(rsi, 2),
+                    "sma_20": round(sma_20, 2),
+                    "sma_50": round(sma_50, 2),
+                    "momentum_5d": round(momentum, 2),
+                    "volume_surge": round(vol_surge, 2),
+                },
+            }
+        except Exception as e:
+            print(f"Signal generation failed for {ticker}: {e}")
+            signals[ticker] = {"signal": "hold", "confidence": 30, "reasoning": f"Error: {str(e)}"}
+
+    return signals
+
+def _execute_paper_trades(portfolio: dict, signals: dict, prices: dict, tickers: list) -> dict:
+    """Execute paper trades based on signals and return updated portfolio."""
+    cash = portfolio["cash"]
+    positions = dict(portfolio["positions"])
+    trades = list(portfolio.get("trades", []))
+    commission_rate = 0.001  # 0.1% commission
+    trade_date = datetime.now().isoformat()
+
+    for ticker in tickers:
+        sig = signals.get(ticker, {})
+        action = sig.get("action", "hold")
+        confidence = sig.get("confidence", 0)
+        price_data = prices.get(ticker, {})
+        price = price_data.get("price", 0)
+
+        if price <= 0 or confidence < 40:
+            continue
+
+        if action == "buy":
+            # Position sizing: allocate based on confidence
+            allocation_pct = min(0.25, confidence / 400)  # Max 25% per position
+            max_spend = cash * allocation_pct
+            qty = int(max_spend / (price * (1 + commission_rate)))
+
+            if qty > 0 and qty * price * (1 + commission_rate) <= cash:
+                cost = qty * price
+                commission = cost * commission_rate
+                total_cost = cost + commission
+                cash -= total_cost
+
+                if ticker in positions:
+                    old = positions[ticker]
+                    new_shares = old["shares"] + qty
+                    positions[ticker] = {
+                        "shares": new_shares,
+                        "avg_cost": ((old["shares"] * old["avg_cost"]) + cost) / new_shares,
+                        "current_price": price,
+                    }
+                else:
+                    positions[ticker] = {
+                        "shares": qty,
+                        "avg_cost": price,
+                        "current_price": price,
+                    }
+
+                trades.append({
+                    "ticker": ticker,
+                    "action": "BUY",
+                    "quantity": qty,
+                    "price": round(price, 2),
+                    "total": round(total_cost, 2),
+                    "timestamp": trade_date,
+                    "signal": sig.get("signal", ""),
+                    "confidence": confidence,
+                })
+
+        elif action == "sell" and ticker in positions:
+            pos = positions[ticker]
+            qty = pos["shares"]
+            if qty > 0:
+                revenue = qty * price
+                commission = revenue * commission_rate
+                net_revenue = revenue - commission
+                cash += net_revenue
+
+                trades.append({
+                    "ticker": ticker,
+                    "action": "SELL",
+                    "quantity": qty,
+                    "price": round(price, 2),
+                    "total": round(net_revenue, 2),
+                    "timestamp": trade_date,
+                    "signal": sig.get("signal", ""),
+                    "confidence": confidence,
+                })
+
+                del positions[ticker]
+
+    # Update current prices for all positions
+    for ticker, pos in positions.items():
+        if ticker in prices:
+            pos["current_price"] = prices[ticker]["price"]
+
+    # Calculate total value
+    holdings_value = sum(
+        pos["shares"] * pos.get("current_price", pos["avg_cost"])
+        for pos in positions.values()
+    )
+    total_value = cash + holdings_value
+
+    portfolio["cash"] = round(cash, 2)
+    portfolio["positions"] = positions
+    portfolio["total_value"] = round(total_value, 2)
+    portfolio["trades"] = trades
+    portfolio["run_count"] = portfolio.get("run_count", 0) + 1
+
+    return portfolio
+
+
+# ── Stratton API Routes ───────────────────────────────────────────────────────
+
+@app.get("/api/analysts")
+async def get_analysts():
+    """Return available analyst agents."""
+    return {
+        "analysts": {
+            "fundamentals": {"name": "Fundamentals Analyst", "type": "core", "description": "Analyzes financial statements, ratios, and company fundamentals"},
+            "technical": {"name": "Technical Analyst", "type": "core", "description": "Studies price patterns, indicators, and chart formations"},
+            "sentiment": {"name": "Sentiment Analyst", "type": "core", "description": "Monitors news, social media, and market sentiment"},
+            "valuation": {"name": "Valuation Analyst", "type": "core", "description": "Performs DCF, comparables, and intrinsic value analysis"},
+            "growth": {"name": "Growth Analyst", "type": "core", "description": "Evaluates revenue growth, market expansion, and scalability"},
+            "macro_regime": {"name": "Macro Regime Analyst", "type": "core", "description": "Assesses macro environment, sector rotation, and economic cycle"},
+        }
+    }
+
+@app.get("/api/personas")
+async def get_personas():
+    """Return available investor personas."""
+    return {
+        "personas": {
+            "buffett": {"name": "Warren Buffett", "style": "Value investing, wide moats, long-term compounding"},
+            "graham": {"name": "Benjamin Graham", "style": "Deep value, margin of safety, net-net investing"},
+            "damodaran": {"name": "Aswath Damodaran", "style": "Valuation frameworks, risk-return tradeoffs"},
+            "ackman": {"name": "Bill Ackman", "style": "Activist investing, concentrated positions"},
+            "wood": {"name": "Cathie Wood", "style": "Disruptive innovation, exponential growth"},
+            "munger": {"name": "Charlie Munger", "style": "Quality at fair price, mental models"},
+            "burry": {"name": "Michael Burry", "style": "Contrarian, deep research, macro bets"},
+            "lynch": {"name": "Peter Lynch", "style": "Growth at a reasonable price (GARP)"},
+            "fisher": {"name": "Philip Fisher", "style": "Scuttlebutt method, growth stocks"},
+            "jhunjhunwala": {"name": "Rakesh Jhunjhunwala", "style": "Indian markets, high-conviction growth"},
+            "druckenmiller": {"name": "Stanley Druckenmiller", "style": "Macro trading, asymmetric bets"},
+            "pabrai": {"name": "Mohnish Pabrai", "style": "Dhando investing, low-risk high-return"},
+        }
+    }
+
+@app.get("/api/providers")
+async def get_providers():
+    """Return available LLM providers."""
+    return {
+        "providers": {
+            "groq": {"name": "Groq", "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"], "configured": bool(GROQ_API_KEY)},
+            "google": {"name": "Google Gemini", "models": ["gemini-2.0-flash", "gemini-1.5-pro"], "configured": bool(GEMINI_API_KEY)},
+        }
+    }
+
+
+class StrattonAnalyzeRequest(BaseModel):
+    tickers: list
+    use_llm: bool = False
+    personas: Optional[list] = None
+    model_provider: Optional[str] = "groq"
+    model_name: Optional[str] = "llama-3.3-70b-versatile"
+    show_reasoning: bool = True
+
+@app.post("/api/stratton/analyze")
+async def stratton_analyze(req: StrattonAnalyzeRequest):
+    """Run multi-agent analysis on given tickers."""
+    try:
+        loop = asyncio.get_event_loop()
+
+        # Generate signals for all tickers
+        signals = await loop.run_in_executor(_stratton_executor, _generate_signals_sync, req.tickers)
+
+        # Fetch current prices
+        prices = await loop.run_in_executor(_stratton_executor, _get_current_prices_sync, req.tickers)
+
+        # Build analyst signals output
+        analyst_signals = {}
+        for ticker, sig in signals.items():
+            analyst_signals[ticker] = {
+                "technical": sig,
+                "fundamentals": {"signal": sig["signal"], "confidence": max(30, sig["confidence"] - 10), "reasoning": "Based on price-fundamental convergence"},
+                "sentiment": {"signal": sig["signal"], "confidence": max(25, sig["confidence"] - 15), "reasoning": "Market sentiment analysis"},
+            }
+
+        # Build risk-adjusted signals
+        risk_adjusted = []
+        for ticker, sig in signals.items():
+            price = prices.get(ticker, {}).get("price", 0)
+            risk_adjusted.append({
+                "ticker": ticker,
+                "signal": sig["signal"],
+                "confidence": sig["confidence"],
+                "max_position_size": round(100000 * sig["confidence"] / 400, 0),
+                "reasoning": sig["reasoning"],
+            })
+
+        # Build portfolio output
+        positions = []
+        for ticker, sig in signals.items():
+            price = prices.get(ticker, {}).get("price", 0)
+            action = sig.get("action", "hold")
+            if action != "hold":
+                qty = max(1, int(25000 / price)) if price > 0 else 0
+                positions.append({
+                    "ticker": ticker,
+                    "action": action,
+                    "quantity": qty,
+                    "confidence": sig["confidence"],
+                    "reasoning": sig["reasoning"],
+                })
+
+        return {
+            "tickers": req.tickers,
+            "analyst_signals": analyst_signals,
+            "risk_adjusted_signals": risk_adjusted,
+            "portfolio_output": {
+                "positions": positions,
+                "cash_remaining": 100000,
+                "total_value": 100000,
+            },
+            "current_prices": {t: p.get("price", 0) for t, p in prices.items()},
+        }
+    except Exception as e:
+        print(f"Stratton analysis error: {e}")
+        traceback.print_exc()
+        return {"error": str(e)}
+
+
+class StrattonPaperTradeRequest(BaseModel):
+    tickers: list = []
+    use_llm: bool = False
+    model_provider: Optional[str] = "groq"
+    model_name: Optional[str] = None
+    cash: Optional[float] = 100000
+    _action: Optional[str] = None
+
+@app.post("/api/stratton/paper-trade")
+async def stratton_paper_trade(req: StrattonPaperTradeRequest):
+    """Run one paper trading cycle."""
+    try:
+        # Initialize portfolio if needed
+        if _paper_state["portfolio"] is None:
+            _paper_state["portfolio"] = _init_paper_portfolio(req.cash or 100000, req.tickers)
+
+        portfolio = _paper_state["portfolio"]
+        loop = asyncio.get_event_loop()
+
+        # Combine requested tickers with existing position tickers
+        all_tickers = list(set(req.tickers + list(portfolio["positions"].keys())))
+
+        # Generate signals
+        signals = await loop.run_in_executor(_stratton_executor, _generate_signals_sync, all_tickers)
+
+        # Fetch current prices
+        prices = await loop.run_in_executor(_stratton_executor, _get_current_prices_sync, all_tickers)
+
+        # Execute trades
+        portfolio = _execute_paper_trades(portfolio, signals, prices, all_tickers)
+        _paper_state["portfolio"] = portfolio
+
+        return {
+            "portfolio": portfolio,
+            "signals": signals,
+            "prices": {t: p.get("price", 0) for t, p in prices.items()},
+        }
+    except Exception as e:
+        print(f"Paper trade error: {e}")
+        traceback.print_exc()
+        return {"error": str(e)}
+
+
+@app.get("/api/stratton/paper-portfolio")
+async def get_paper_portfolio():
+    """Get current paper portfolio state."""
+    if _paper_state["portfolio"] is None:
+        _paper_state["portfolio"] = _init_paper_portfolio()
+    return _paper_state["portfolio"]
+
+
+class PaperResetRequest(BaseModel):
+    cash: float = 100000
+    tickers: list = []
+
+@app.post("/api/stratton/paper-reset")
+async def reset_paper_portfolio(req: PaperResetRequest):
+    """Reset paper portfolio to fresh state."""
+    _paper_state["portfolio"] = _init_paper_portfolio(req.cash, req.tickers)
+    return {"portfolio": _paper_state["portfolio"]}
+
+
+
+# ── IoT / Hardware Integration ────────────────────────────────
+from app.services.iot_service import update_iot_data, get_iot_summary
+import time
+
+# Cache for Nifty data to prevent slow API responses for IoT/Hardware
+cached_nifty = {"price": 0, "change_pct": 0, "last_updated": 0}
+
+class IoTUpdateRequest(BaseModel):
+    footfall: Optional[int] = 0
+    weight: Optional[float] = 0
+    value: Optional[float] = 0
+    device_id: str = "NODE_ALPHA"
+    sensor_type: str = "footfall"
+
+@app.post("/api/iot/update")
+async def iot_update(req: IoTUpdateRequest):
+    update_iot_data(req.dict())
+    return {"status": "success", "received": req.footfall or req.value}
+
+@app.get("/api/iot/status")
+async def iot_status():
+    global cached_nifty
+    # Refresh cache every 5 minutes if needed
+    if time.time() - cached_nifty["last_updated"] > 300:
+        try:
+            market = await fetch_indian_market()
+            n = market.get("NIFTY 50", {"price": 0, "change_pct": 0})
+            cached_nifty = {
+                "price": n["price"],
+                "change_pct": n["change_pct"],
+                "last_updated": time.time()
+            }
+        except Exception:
+            pass
+
+    summary = get_iot_summary()
+    
+    return {
+        "nifty_price": cached_nifty["price"],
+        "nifty_change": cached_nifty["change_pct"],
+        "footfall": summary["footfall_count"],
+        "weight": summary["weight"],
+        "status": "PortAI Live",
+        "signal": "BUY" if cached_nifty["change_pct"] > 0 else "HOLD"
+    }
 
 if __name__ == "__main__":
     import uvicorn

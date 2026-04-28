@@ -9,9 +9,7 @@ TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID")
 TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
 TWILIO_PHONE_NUMBER = os.getenv("TWILIO_PHONE_NUMBER")
 
-# Telegram Config
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
+# Telegram Config will be fetched dynamically via os.getenv
 
 async def send_sms_alert(message: str, to_number: Optional[str] = None):
     """Sends an SMS alert via Twilio."""
@@ -38,15 +36,17 @@ async def send_sms_alert(message: str, to_number: Optional[str] = None):
 
 async def send_telegram_alert(message: str):
     """Sends an alert via Telegram Bot."""
-    if not all([TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID]):
+    bot_token = os.getenv("TELEGRAM_BOT_TOKEN")
+    chat_id = os.getenv("TELEGRAM_CHAT_ID")
+    if not all([bot_token, chat_id]):
         print("Telegram Alert skipped: Bot credentials missing.")
         return False
 
-    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
     payload = {
-        "chat_id": TELEGRAM_CHAT_ID,
-        "text": f"🛡️ *PortAI Real-Time Alert*\n\n{message}",
-        "parse_mode": "Markdown"
+        "chat_id": chat_id,
+        "text": f"🛡️ <b>PortAI Real-Time Alert</b>\n\n{message}",
+        "parse_mode": "HTML"
     }
 
     try:
@@ -71,36 +71,37 @@ def format_news_digest(
 ) -> str:
     now = datetime.now().strftime("%d %b %Y, %I:%M %p IST")
     lines = [
-        "📊 *PortAI — Market Intelligence Digest*",
-        f"🕐 _{now}_",
+        "📊 <b>PortAI — Market Intelligence Digest</b>",
+        f"🕐 <i>{now}</i>",
         "",
         "━━━━━━━━━━━━━━━━━━━━━━",
-        "📈 *Indian Market Snapshot*",
+        "📈 <b>Indian Market Snapshot</b>",
     ]
 
     for name, data in list(market_data.items())[:6]:
         price = data.get("price", 0)
         change = data.get("change_pct", 0)
         arrow = "🔺" if change >= 0 else "🔻"
-        lines.append(f"  {arrow} *{name}*: ₹{price:,.2f} ({change:+.2f}%)")
+        lines.append(f"  {arrow} <b>{name}</b>: ₹{price:,.2f} ({change:+.2f}%)")
 
     if trending_stocks:
-        lines += ["", "━━━━━━━━━━━━━━━━━━━━━━", "🔥 *Trending Stocks*"]
+        lines += ["", "━━━━━━━━━━━━━━━━━━━━━━", "🔥 <b>Trending Stocks</b>"]
         for s in trending_stocks[:5]:
             change = s.get("change_pct", 0)
             arrow = "🟢" if change >= 0 else "🔴"
-            lines.append(f"  {arrow} *{s.get('symbol','?')}*: ₹{s.get('price',0):,.2f} ({change:+.2f}%)")
+            lines.append(f"  {arrow} <b>{s.get('symbol','?')}</b>: ₹{s.get('price',0):,.2f} ({change:+.2f}%)")
 
     if news_articles:
-        lines += ["", "━━━━━━━━━━━━━━━━━━━━━━", "📰 *Top Market News*"]
+        lines += ["", "━━━━━━━━━━━━━━━━━━━━━━", "📰 <b>Top Market News</b>"]
         for a in news_articles[:7]:
-            title = a.get("title", "")
+            title = a.get("title", "").replace("<", "&lt;").replace(">", "&gt;")
             source = a.get("source", {})
             src_name = source.get("name", "") if isinstance(source, dict) else str(source)
+            src_name = src_name.replace("<", "&lt;").replace(">", "&gt;")
             if title:
-                lines.append(f"  • {title}" + (f" _{src_name}_" if src_name else ""))
+                lines.append(f"  • {title}" + (f" <i>{src_name}</i>" if src_name else ""))
 
-    lines += ["", "━━━━━━━━━━━━━━━━━━━━━━", "_Powered by PortAI Intelligence Engine_ 🤖"]
+    lines += ["", "━━━━━━━━━━━━━━━━━━━━━━", "<i>Powered by PortAI Intelligence Engine</i> 🤖"]
     return "\n".join(lines)
 
 
@@ -118,7 +119,7 @@ async def send_news_digest(
         return False
 
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-    payload = {"chat_id": chat_id, "text": message, "parse_mode": "Markdown"}
+    payload = {"chat_id": chat_id, "text": message, "parse_mode": "HTML"}
     try:
         async with httpx.AsyncClient(timeout=15) as client:
             resp = await client.post(url, json=payload)

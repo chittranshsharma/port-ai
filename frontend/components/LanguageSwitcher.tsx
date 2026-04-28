@@ -39,17 +39,37 @@ function applyTranslation(code: string) {
 
 // Cookie fallback: set googtrans cookie and reload
 function applyViaCookie(code: string) {
-  const val = code === 'en' ? '' : `/en/${code}`;
-  document.cookie = `googtrans=${val};path=/`;
-  document.cookie = `googtrans=${val};domain=${location.hostname};path=/`;
+  const isEn = code === 'en';
+  const val = isEn ? '' : `/en/${code}`;
+  
+  const domains = [location.hostname, '.' + location.hostname.split('.').slice(-2).join('.')];
+  
+  domains.forEach(domain => {
+    document.cookie = `googtrans=${val};path=/;${isEn ? 'expires=Thu, 01 Jan 1970 00:00:00 UTC;' : ''}`;
+    document.cookie = `googtrans=${val};domain=${domain};path=/;${isEn ? 'expires=Thu, 01 Jan 1970 00:00:00 UTC;' : ''}`;
+  });
+
   location.reload();
 }
 
 // Retry combo approach; after all retries fall back to cookie+reload
 function switchLang(code: string, attempt = 0) {
+  // If English, we might need to click the 'Show Original' button in the iframe if it exists
+  if (code === 'en') {
+    const iframe = document.querySelector('.goog-te-banner-frame') as HTMLIFrameElement;
+    if (iframe?.contentWindow) {
+      const btn = iframe.contentWindow.document.querySelector('.goog-te-button button') as HTMLButtonElement;
+      if (btn && btn.textContent?.includes('Original')) {
+        btn.click();
+        return;
+      }
+    }
+  }
+
   if (applyTranslation(code)) return;
-  if (attempt < 20) {
-    setTimeout(() => switchLang(code, attempt + 1), 300);
+  
+  if (attempt < 12) { // Reduce retry count but keep frequency to feel snappier
+    setTimeout(() => switchLang(code, attempt + 1), 250);
   } else {
     applyViaCookie(code);
   }

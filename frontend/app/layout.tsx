@@ -13,7 +13,7 @@ import LanguageSwitcher from '@/components/LanguageSwitcher'
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         <script src="https://code.iconify.design/iconify-icon/1.0.7/iconify-icon.min.js"></script>
         {/* UnicornStudio Script */}
@@ -37,7 +37,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           #gt_root { position: absolute; overflow: hidden; height: 1px; width: 1px; top: -1px; left: -1px; }
           .goog-te-banner-frame { display: none !important; }
           .goog-te-balloon-frame { display: none !important; }
+          .goog-te-menu-value { display: none !important; }
+          .goog-te-gadget-icon { display: none !important; }
+          .goog-tooltip { display: none !important; }
+          .goog-tooltip:hover { display: none !important; }
+          .goog-text-highlight { background-color: transparent !important; border: none !important; box-shadow: none !important; }
           body { top: 0px !important; }
+          #google_translate_element { display: none !important; }
+          .skiptranslate iframe { display: none !important; }
         `}</style>
       </head>
       <body className="antialiased selection:bg-white/20 selection:text-white pb-20 bg-black">

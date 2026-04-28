@@ -12,9 +12,12 @@ export default function DrawdownChart({ data, height = 300 }: DrawdownChartProps
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<any>(null);
   const seriesRef = useRef<ISeriesApi<'Area'>>(null);
+  const disposedRef = useRef(false);
 
   useEffect(() => {
     if (!chartContainerRef.current) return;
+
+    disposedRef.current = false;
 
     const chart = createChart(chartContainerRef.current, {
       layout: {
@@ -68,16 +71,22 @@ export default function DrawdownChart({ data, height = 300 }: DrawdownChartProps
     chartRef.current = chart;
     seriesRef.current = series;
 
-    const handleResize = () => {
-      if (chartContainerRef.current) {
-        chart.applyOptions({ width: chartContainerRef.current.clientWidth });
-      }
-    };
+    const resizeObserver = new ResizeObserver(entries => {
+      if (disposedRef.current || entries.length === 0 || !chartContainerRef.current) return;
+      try {
+        const { width } = entries[0].contentRect;
+        if (width > 0) chart.applyOptions({ width });
+      } catch { /* chart already disposed */ }
+    });
 
-    window.addEventListener('resize', handleResize);
+    if (chartContainerRef.current) resizeObserver.observe(chartContainerRef.current);
+
     return () => {
-      window.removeEventListener('resize', handleResize);
-      chart.remove();
+      disposedRef.current = true;
+      resizeObserver.disconnect();
+      chartRef.current = null;
+      seriesRef.current = null;
+      try { chart.remove(); } catch { /* already disposed */ }
     };
   }, [data]);
 

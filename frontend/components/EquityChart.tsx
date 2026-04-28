@@ -17,6 +17,7 @@ interface EquityChartProps {
 
 export default function EquityChart({ data, baseValue, height = 350, showBenchmark = true }: EquityChartProps) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
+  const disposedRef = useRef(false);
   const [metrics, setMetrics] = useState({
     pnl: 0,
     pnlPct: 0,
@@ -29,9 +30,7 @@ export default function EquityChart({ data, baseValue, height = 350, showBenchma
   useEffect(() => {
     if (!chartContainerRef.current || data.length === 0) return;
 
-    const handleResize = () => {
-      chart.applyOptions({ width: chartContainerRef.current?.clientWidth });
-    };
+    disposedRef.current = false;
 
     const initialValue = baseValue !== undefined ? baseValue : data[0].value;
     const sortedData = [...data].sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
@@ -118,6 +117,7 @@ export default function EquityChart({ data, baseValue, height = 350, showBenchma
 
     // ── Metrics Logic ────────────────────────────────────────────────────────
     const updateMetrics = (time: any) => {
+      if (disposedRef.current) return;
       const dataPoint = sortedData.find(d => d.time === time) || sortedData[sortedData.length - 1];
       const benchPoint = benchmarkData.find(d => d.time === time) || benchmarkData[benchmarkData.length - 1];
       
@@ -140,6 +140,7 @@ export default function EquityChart({ data, baseValue, height = 350, showBenchma
     updateMetrics(sortedData[sortedData.length - 1].time);
 
     chart.subscribeCrosshairMove(param => {
+      if (disposedRef.current) return;
       if (param.time) {
         updateMetrics(param.time);
       } else {
@@ -147,12 +148,21 @@ export default function EquityChart({ data, baseValue, height = 350, showBenchma
       }
     });
 
-    window.addEventListener('resize', handleResize);
+    const resizeObserver = new ResizeObserver(entries => {
+      if (disposedRef.current || entries.length === 0 || !chartContainerRef.current) return;
+      try {
+        const { width, height: containerHeight } = entries[0].contentRect;
+        if (width > 0) chart.applyOptions({ width, height: height || containerHeight });
+      } catch { /* chart already disposed */ }
+    });
+
+    resizeObserver.observe(chartContainerRef.current);
     chart.timeScale().fitContent();
 
     return () => {
-      window.removeEventListener('resize', handleResize);
-      chart.remove();
+      disposedRef.current = true;
+      resizeObserver.disconnect();
+      try { chart.remove(); } catch { /* already disposed */ }
     };
   }, [data, baseValue, height, showBenchmark]);
 
@@ -189,4 +199,3 @@ export default function EquityChart({ data, baseValue, height = 350, showBenchma
     </div>
   );
 }
-

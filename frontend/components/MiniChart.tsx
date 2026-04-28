@@ -18,12 +18,15 @@ export default function MiniChart({ ticker, name, data, height = 250, live = fal
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const areaSeriesRef = useRef<any>(null);
   const chartRef = useRef<any>(null);
+  const disposedRef = useRef(false);
   const [livePrice, setLivePrice] = useState<number | null>(null);
   const [livePct, setLivePct] = useState<number | null>(null);
   const [livePulse, setLivePulse] = useState(false);
 
   useEffect(() => {
     if (!chartContainerRef.current || data.length === 0) return;
+
+    disposedRef.current = false;
 
     const initial = data[0].value;
     const last = data[data.length - 1].value;
@@ -67,16 +70,22 @@ export default function MiniChart({ ticker, name, data, height = 250, live = fal
 
     chart.timeScale().fitContent();
 
-    const handleResize = () => {
-      if (chartContainerRef.current) chart.applyOptions({ width: chartContainerRef.current.clientWidth });
-    };
-    window.addEventListener('resize', handleResize);
+    const resizeObserver = new ResizeObserver(entries => {
+      if (disposedRef.current || entries.length === 0 || !chartContainerRef.current) return;
+      try {
+        const { width } = entries[0].contentRect;
+        if (width > 0) chart.applyOptions({ width });
+      } catch { /* chart already disposed */ }
+    });
+
+    if (chartContainerRef.current) resizeObserver.observe(chartContainerRef.current);
 
     return () => {
-      window.removeEventListener('resize', handleResize);
-      chart.remove();
+      disposedRef.current = true;
+      resizeObserver.disconnect();
       chartRef.current = null;
       areaSeriesRef.current = null;
+      try { chart.remove(); } catch { /* already disposed */ }
     };
   }, [data]);
 
@@ -84,29 +93,43 @@ export default function MiniChart({ ticker, name, data, height = 250, live = fal
   useEffect(() => {
     if (!live) return;
 
+    const abortController = new AbortController();
+
     const fetchLive = async () => {
+      if (disposedRef.current) return;
       try {
-        const r = await fetch(`${API}/api/price/${ticker}`);
+        const r = await fetch(`${API}/api/price/${ticker}`, {
+          signal: abortController.signal,
+        });
         const d = await r.json();
-        if (d.error || !d.price) return;
+        if (disposedRef.current || d.error || !d.price) return;
 
         setLivePrice(d.price);
         setLivePct(d.change_pct);
         setLivePulse(true);
-        setTimeout(() => setLivePulse(false), 600);
+        setTimeout(() => {
+          if (!disposedRef.current) setLivePulse(false);
+        }, 600);
 
         if (areaSeriesRef.current) {
-          const today = new Date();
-          today.setHours(0, 0, 0, 0);
-          const ts = Math.floor(today.getTime() / 1000) as any;
-          areaSeriesRef.current.update({ time: ts, value: d.price });
+          try {
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const ts = Math.floor(today.getTime() / 1000) as any;
+            areaSeriesRef.current.update({ time: ts, value: d.price });
+          } catch { /* chart disposed */ }
         }
-      } catch {}
+      } catch (e: any) {
+        if (e?.name === 'AbortError') return;
+      }
     };
 
     fetchLive();
     const id = setInterval(fetchLive, pollIntervalMs);
-    return () => clearInterval(id);
+    return () => {
+      abortController.abort();
+      clearInterval(id);
+    };
   }, [live, ticker, pollIntervalMs]);
 
   const displayPrice = livePrice ?? (data.length > 0 ? data[data.length - 1].value : 0);

@@ -1,0 +1,100 @@
+# PortAI — Institutional-Grade Financial Intelligence
+
+## 1. Project Vision & Idea
+PortAI is a state-of-the-art, full-stack financial intelligence platform designed to democratize institutional-grade investment tools for retail investors, with a primary focus on the Indian market while maintaining global macro-awareness.
+
+The "Idea" is to bridge the gap between retail investors and high-frequency/institutional hedge funds by providing:
+- **Multi-Agent AI Analysis**: Simulating 15+ legendary investor personas (Buffett, Jhunjhunwala, etc.) using LLMs.
+- **Real-Time Data Synthesis**: Combining NSE/BSE and US market data with news sentiment and alternative data.
+- **Institutional Workflows**: Providing risk monitoring (VaR, Sharpe Ratio), portfolio allocation, and paper trading.
+- **Localization**: Native support for 19 languages and automatic USD/INR currency intelligence.
+
+---
+
+## 2. Technology Stack
+
+### Backend (Python/FastAPI)
+- **Framework**: FastAPI (asyncio-driven for high-performance concurrent data fetching).
+- **AI Orchestration**: LangGraph and LangChain for structured, multi-layer agent workflows.
+- **LLMs**: OpenAI (GPT-4o), Anthropic (Claude 3.5), and Groq (Llama 3.3 70B) for ultra-fast reasoning.
+- **Market Data**: `yfinance` for core data, supplemented by Alpha Vantage, Finnhub, and FRED (macro data).
+- **Database/Auth**: Supabase (PostgreSQL + GoTrue for authentication).
+- **Notifications**: Telegram Bot API and a custom WhatsApp Node.js server.
+
+### Frontend (Next.js/React)
+- **Framework**: Next.js 14 (App Router) with TypeScript.
+- **Styling**: Tailwind CSS for a premium, dark-mode-first institutional aesthetic.
+- **Charting**: TradingView Lightweight Charts v5 for advanced technical analysis.
+- **Animations**: UnicornStudio WebGL for dynamic background effects.
+- **I18n**: Custom-built language switcher supporting 19 languages via Google Translate API.
+
+---
+
+## 3. Core Project Structure
+
+```text
+port-ai/
+├── backend/                    # Python FastAPI Backend
+│   ├── app/
+│   │   ├── main.py             # Entry point, API routes, and background tasks
+│   │   ├── services/           # Business logic layer
+│   │   │   ├── multi_agents.py # Agent orchestration & specialist logic
+│   │   │   ├── market_data.py  # Data fetching & normalization
+│   │   │   ├── db_service.py   # Supabase integration
+│   │   │   └── notification_service.py # Telegram/WhatsApp alerts
+│   │   └── stratton/           # The "Stratton Oakmont" AI Engine
+│   │       └── src/
+│   │           ├── agents/     # 15+ Investor persona definitions
+│   │           └── graph/      # LangGraph orchestration (6-layer pipeline)
+├── frontend/                   # Next.js 14 Frontend
+│   ├── app/                    # App Router pages (Dashboard, Charts, Intelligence)
+│   ├── components/             # Reusable UI (AdvancedChart, MiniCharts, etc.)
+│   ├── context/                # Global state (Auth, Theme)
+│   └── public/                 # Static assets and animations
+├── stratton-oakmont/           # Standalone/Legacy version of the AI engine
+├── whatsapp-server/            # Node.js service for WhatsApp alerts
+└── kubernetes/                 # K8s manifests for production deployment
+```
+
+---
+
+## 4. The "Stratton Engine" (6-Layer AI Orchestration)
+The heart of PortAI is its multi-agent pipeline built on LangGraph:
+
+1.  **Layer 1 (Data Ingestion)**: Prefetches prices, financials, and news into a shared state to avoid rate limits.
+2.  **Layer 2 (Specialist Analysts)**: Parallel agents for Technicals, Sentiment, Fundamentals, Valuation, Macro, and Growth.
+3.  **Layer 3 (Investor Personas)**: 11+ agents applying philosophies of legends like Buffett, Munger, and Jhunjhunwala.
+4.  **Layer 4 (Risk Aggregation)**: A Risk Manager agent computes consensus votes and applies position caps.
+5.  **Layer 5 (Portfolio Allocation)**: Converts signals into concrete buy/hold/sell orders for paper trading.
+6.  **Layer 6 (Output State)**: Streams the full reasoning chain and decisions to the frontend.
+
+---
+
+## 5. Key Feature Details
+
+### Markets & Intelligence
+- **Live Market Feed**: Real-time NSE/BSE and Global data.
+- **Currency Intelligence**: Auto-converts US stock prices to INR for easy comparison.
+- **News Sentiment**: NLP scoring of headlines to detect institutional flow.
+- **Alternative Data**: Tracking FII/DII holdings, Insider trading, and Dark Pool activity.
+
+### The Dashboard
+- **Hedge Fund Dashboard**: A unified view of the Stratton Engine's analysis.
+- **Paper Trading**: Virtual portfolio management with real-time P&L tracking.
+- **Risk Monitor**: Advanced metrics like VaR (Value at Risk) and rolling performance heatmaps.
+
+### Technical Suite
+- **Advanced Charts**: Candlestick charts with Bollinger Bands, EMA/SMA, RSI, and MACD.
+- **Screener**: Filter stocks across global markets based on institutional metrics.
+
+---
+
+## 6. Deployment & Integration
+- **Docker**: Containerized backend and frontend for easy scaling.
+- **Kubernetes**: Orchestration for high availability.
+- **Supabase**: Handles the persistent storage of AI reports, user portfolios, and authentication.
+- **Telegram/WhatsApp**: Real-time push notifications for "Flash Signals" or scheduled market digests.
+
+---
+
+**Summary**: PortAI is not just a stock tracker; it is a synthetic "Chief Investment Officer" powered by a collective of AI agents, designed to give retail investors the same information advantage as top-tier hedge funds.

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { createChart, ColorType, CandlestickSeries, HistogramSeries } from 'lightweight-charts';
 
 interface CandleMiniChartProps {
@@ -19,8 +19,10 @@ export default function CandleMiniChart({
   ticker, height = 200, live = true, pollIntervalMs = 8000, onSelect, selected = false, usdToInr,
 }: CandleMiniChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<any>(null);
   const candleRef = useRef<any>(null);
   const volRef = useRef<any>(null);
+  const disposedRef = useRef(false);
   const [price, setPrice] = useState<number | null>(null);
   const [changePct, setChangePct] = useState<number | null>(null);
   const [currency, setCurrency] = useState<'INR' | 'USD'>('USD');
@@ -30,7 +32,12 @@ export default function CandleMiniChart({
   // Build chart + load history
   useEffect(() => {
     if (!containerRef.current) return;
+
+    // Reset disposed flag for this mount cycle
+    disposedRef.current = false;
     setLoading(true);
+
+    const abortController = new AbortController();
 
     const chart = createChart(containerRef.current, {
       layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: 'rgba(255,255,255,0.4)', fontSize: 9, fontFamily: 'Inter, system-ui' },
@@ -41,6 +48,7 @@ export default function CandleMiniChart({
       handleScroll: false,
       handleScale: false,
     });
+    chartRef.current = chart;
 
     const candleSeries = chart.addSeries(CandlestickSeries, {
       upColor: '#10b981', downColor: '#ef4444',
@@ -57,8 +65,14 @@ export default function CandleMiniChart({
 
     const load = async () => {
       try {
-        const r = await fetch(`${API}/api/history/${ticker}?period=1mo`);
+        const r = await fetch(`${API}/api/history/${ticker}?period=1mo`, {
+          signal: abortController.signal,
+        });
         const d = await r.json();
+
+        // Guard: if component unmounted while fetching, don't touch the chart
+        if (disposedRef.current) return;
+
         if (d.history?.length) {
           const ohlc = d.history.map((h: any) => ({ time: h.date, open: h.open, high: h.high, low: h.low, close: h.close }));
           const vol  = d.history.map((h: any) => ({ time: h.date, value: h.volume, color: h.close >= h.open ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)' }));
@@ -71,50 +85,83 @@ export default function CandleMiniChart({
           setChangePct(first.close ? ((last.close - first.close) / first.close) * 100 : 0);
           if (d.currency) setCurrency(d.currency);
         }
-      } catch {}
-      setLoading(false);
+      } catch (e: any) {
+        // Silently ignore abort errors
+        if (e?.name === 'AbortError') return;
+      }
+      if (!disposedRef.current) setLoading(false);
     };
     load();
 
-    const resize = () => { if (containerRef.current) chart.applyOptions({ width: containerRef.current.clientWidth }); };
-    window.addEventListener('resize', resize);
+    const resizeObserver = new ResizeObserver(entries => {
+      if (disposedRef.current || entries.length === 0 || !containerRef.current) return;
+      try {
+        const { width } = entries[0].contentRect;
+        if (width > 0) chart.applyOptions({ width });
+      } catch { /* chart already disposed */ }
+    });
+
+    if (containerRef.current) resizeObserver.observe(containerRef.current);
 
     return () => {
-      window.removeEventListener('resize', resize);
-      chart.remove();
+      disposedRef.current = true;
+      abortController.abort();
+      resizeObserver.disconnect();
       candleRef.current = null;
       volRef.current = null;
+      chartRef.current = null;
+      try { chart.remove(); } catch { /* already disposed */ }
     };
   }, [ticker]);
 
   // Live polling
   useEffect(() => {
     if (!live) return;
+
+    const abortController = new AbortController();
+
     const poll = async () => {
+      if (disposedRef.current) return;
       try {
-        const r = await fetch(`${API}/api/price/${ticker}`);
+        const r = await fetch(`${API}/api/price/${ticker}`, {
+          signal: abortController.signal,
+        });
         const d = await r.json();
-        if (d.error || !d.price) return;
+        if (disposedRef.current || d.error || !d.price) return;
+
         setPrice(d.price);
         setChangePct(d.change_pct);
         if (d.currency) setCurrency(d.currency);
         setPulse(true);
-        setTimeout(() => setPulse(false), 500);
+        setTimeout(() => {
+          if (!disposedRef.current) setPulse(false);
+        }, 500);
+
         if (candleRef.current) {
-          const today = new Date(); today.setHours(0,0,0,0);
-          const ts = Math.floor(today.getTime() / 1000) as any;
-          candleRef.current.update({ time: ts, open: d.open, high: d.high, low: d.low, close: d.price });
+          try {
+            const today = new Date(); today.setHours(0,0,0,0);
+            const ts = Math.floor(today.getTime() / 1000) as any;
+            candleRef.current.update({ time: ts, open: d.open, high: d.high, low: d.low, close: d.price });
+          } catch { /* chart disposed */ }
         }
         if (volRef.current) {
-          const today = new Date(); today.setHours(0,0,0,0);
-          const ts = Math.floor(today.getTime() / 1000) as any;
-          volRef.current.update({ time: ts, value: d.volume, color: d.price >= d.open ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)' });
+          try {
+            const today = new Date(); today.setHours(0,0,0,0);
+            const ts = Math.floor(today.getTime() / 1000) as any;
+            volRef.current.update({ time: ts, value: d.volume, color: d.price >= d.open ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)' });
+          } catch { /* chart disposed */ }
         }
-      } catch {}
+      } catch (e: any) {
+        if (e?.name === 'AbortError') return;
+      }
     };
+
     poll();
     const id = setInterval(poll, pollIntervalMs);
-    return () => clearInterval(id);
+    return () => {
+      abortController.abort();
+      clearInterval(id);
+    };
   }, [live, ticker, pollIntervalMs]);
 
   const up = (changePct ?? 0) >= 0;
